@@ -17849,6 +17849,20 @@ static const ggml_ext_vulkan_api * ggml_vk_ext_api() {
     return &api;
 }
 
+// 释放该 backend 实例占用的「临时」显存：设备级 buffer cache + 按需增长的
+// matmul 预分配缓冲（prealloc_x/y/split_k/add_rms_partials）。
+// 仅允许在没有 graph compute 进行中调用（sd.cpp 在两轮生成之间调用）；
+// 预分配缓冲会在下次 compute 时按需重建，不影响正确性。
+static void ggml_backend_vk_release_device_memory(ggml_backend_t backend) {
+    ggml_backend_vk_context * ctx = (ggml_backend_vk_context *)backend->context;
+    std::lock_guard<std::recursive_mutex> guard(ctx->device->mutex);
+    ggml_vk_clear_buffer_cache(ctx->device);
+    ggml_vk_destroy_buffer(ctx->prealloc_x);
+    ggml_vk_destroy_buffer(ctx->prealloc_y);
+    ggml_vk_destroy_buffer(ctx->prealloc_split_k);
+    ggml_vk_destroy_buffer(ctx->prealloc_add_rms_partials);
+}
+
 static void * ggml_backend_vk_reg_get_proc_address(ggml_backend_reg_t reg, const char * name) {
     UNUSED(reg);
 #if !defined(_WIN32)
@@ -17900,6 +17914,9 @@ static void * ggml_backend_vk_reg_get_proc_address(ggml_backend_reg_t reg, const
     }
     if (strcmp(name, "ggml_backend_try_alloc_buffer_from_cache") == 0) {
         return reinterpret_cast<void *>(ggml_backend_vk_try_alloc_buffer_from_cache);
+    if (strcmp(name, "ggml_backend_release_device_memory") == 0) {
+        return reinterpret_cast<void *>(ggml_backend_vk_release_device_memory);
+    }
     }
     return nullptr;
 }
